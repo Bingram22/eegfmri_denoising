@@ -35,9 +35,6 @@ def remove_gradients(
     relevant_events = events[events[:, 2] == events_id[event_name]]
     number_of_events = len(relevant_events)
 
-    if number_of_events < 2:
-        raise ValueError("Need at least 2 events to compute TR.")
-
     # Compute TR
     ### TODO create this into a helper function
     tr_samples = relevant_events[1][0] - relevant_events[0][0]
@@ -87,6 +84,26 @@ def remove_gradients(
             raw._data[ch, start:stop] -= noise_avg
 
     return raw
+
+
+def remove_gradients_array(
+    raw_array,
+    marker_array,
+    window_length=None,
+    baseline_correction=False,
+    baseline=None,
+):
+    sliding_window = True
+    if window_length is None:
+        print(
+            "No window length selected. Using all volumes to create template artifact."
+        )
+        sliding_window = False
+    elif window_length % 2 == 0:
+        window_length += 1
+        print(f"Window length must be odd. Window length is now {window_length}")
+
+    return
 
 
 def r_peak_detection(raw):
