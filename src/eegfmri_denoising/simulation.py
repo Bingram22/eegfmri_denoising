@@ -1,6 +1,6 @@
-import numpy as np
 import matplotlib.pyplot as plt
 import mne
+import numpy as np
 import pypulseq as pp
 
 
@@ -8,14 +8,13 @@ class SphereModel:
     def __init__(self, info=None, bore_offset=0.0, n_wire_points=50):
         self.bore_offset = bore_offset
         self.n_wire_points = n_wire_points
-        print("Creating sphere model...")
         self.info = info
+
         mne_sphere = mne.make_sphere_model("auto", "auto", info)
         self.mne_sphere = mne_sphere
         mne_center = np.array(mne_sphere["r0"])
         self.radius = max(layer["rad"] for layer in mne_sphere["layers"])
 
-        print("Storing electrode positions...")
         eeg_coords_orig = []
         ch_names = []
         for ch in info["chs"]:
@@ -24,20 +23,19 @@ class SphereModel:
                 if not np.allclose(loc, 0):
                     eeg_coords_orig.append(loc)
                     ch_names.append(ch["ch_name"])
-
         self.ch_names = ch_names
         self.eeg_coords_orig = np.array(eeg_coords_orig)
 
-        # project electrodes onto sphere using mne_center for geometry
+        # direction vectors need the REAL center (original frame)
         self.vecs = self.eeg_coords_orig - mne_center
         self.vecs /= np.linalg.norm(self.vecs, axis=1, keepdims=True)
 
-        # zero — relative to sphere centre at origin
+        # now recenter everything, including mne_sphere, to the origin
         self.center = np.array([0.0, 0.0, 0.0])
-        self.top = np.array([0.0, 0.0, self.radius])  # top of head = MNE z
+        self.top = np.array([0.0, 0.0, self.radius])
         self.eeg_coords_proj = self.center + self.vecs * self.radius
+        self.mne_sphere["r0"] = np.array([0.0, 0.0, 0.0])  # <-- the missing line
 
-        # build wires
         self.wires = []
         for ep in self.eeg_coords_proj:
             arc = SphereModel.great_circle_arc(
@@ -45,18 +43,21 @@ class SphereModel:
             )
             self.wires.append(arc)
 
-        # shift along bore axis (MNE y = head-foot when lying supine)
+        # bore_offset shift — applied to everything, mne_sphere included
         offset = np.array([0.0, bore_offset, 0.0])
         self.center = self.center + offset
         self.top = self.top + offset
         self.eeg_coords_proj = self.eeg_coords_proj + offset
         self.wires = [wire + offset for wire in self.wires]
+        self.mne_sphere["r0"] = self.mne_sphere["r0"] + offset
+
+        ### TODO this init is a mess.
 
     def __repr__(self):
         return (
             f"SphereModel | {len(self.ch_names)} channels | "
-            f"radius={self.radius*100:.1f}cm | "
-            f"bore_offset={self.bore_offset*100:.1f}cm"
+            f"radius={self.radius * 100:.1f}cm | "
+            f"bore_offset={self.bore_offset * 100:.1f}cm"
         )
 
     @staticmethod
@@ -141,7 +142,7 @@ class PulseSequence:
         plt.legend()
         plt.show()
 
-    ### TODO, consider merging this into the artifact simulation...im not convinced this needs to be seperate when we already have seq objects from pypulseseq
+    ### TODO, consider merging this into the artifact simulation...im not convinced this needs to be separate when we already have seq objects from pypulseseq
 
 
 class GradientArtefact:
@@ -166,7 +167,7 @@ class GradientArtefact:
         return (
             f"GradientArtefact | sfreq={self.sfreq}Hz | "
             f"n_volumes={self.n_volumes} | "
-            f"total_duration={len(self.Gz)*self.n_slices*self.n_volumes/self.sfreq:.2f}s"
+            f"total_duration={len(self.Gz) * self.n_slices * self.n_volumes / self.sfreq:.2f}s"
         )
 
     # ------------------------------------------------------------------ #
@@ -444,104 +445,92 @@ class GradientArtefact:
 
         return self
 
-    '''
-    def _compute_scaling(self, axis):
-        A_func = {'x': self.A_x, 'y': self.A_y, 'z': self.A_z}[axis]
-        r = self.sphere.radius
-        center = self.sphere.center
 
-        # find reference electrode index — Cz
-        ref_idx = self.sphere.ch_names.index('Cz')
-        ref_ep  = self.sphere.eeg_coords_proj[ref_idx]
+class SimulateEEG:
+    def __init__(self, sphere: SphereModel):
+        self.sphere = sphere
+        self.info = sphere.info.copy()
+        self.src = None
+        self.fwd = None
 
-        # compute reference scaling once
-        ref_voltage = self._integrate_meridian(A_func, ref_ep, r, center)
+    def __repr__(self) -> str:
+        return f"SimulateEEG | {self.sphere}"
 
-        voltages = []
-        for ep in self.sphere.eeg_coords_proj:
-            # term 1 — active electrode wire
-            v_active = self._integrate_meridian(A_func, ep, r, center)
-            # term 2 — subtract reference wire
-            voltage  = v_active - ref_voltage
-            voltages.append(voltage)
-
-        return np.array(voltages) * 1e6
-
-    def _integrate_meridian(self, A_func, ep, r, center):
-        """Eq 5 — integrate A_theta along meridian from north pole to electrode."""
-        ep_rel  = ep - center
-        phi     = np.arctan2(ep_rel[1], ep_rel[0])
-        theta_L = np.arccos(np.clip(ep_rel[2] / r, -1, 1))
-
-        n      = 200
-        thetas = np.linspace(0, theta_L, n)
-
-        xs = center[0] + r * np.sin(thetas) * np.cos(phi)
-        ys = center[1] + r * np.sin(thetas) * np.sin(phi)
-        zs = center[2] + r * np.cos(thetas)
-
-        A_vals   = A_func(xs, ys, zs, G=1.0)
-        Ax, Ay, Az = A_vals[:,0], A_vals[:,1], A_vals[:,2]
-
-        integrand = (
-            (Ax * np.cos(phi) + Ay * np.sin(phi)) * np.cos(thetas)
-            - Az * np.sin(thetas)
-        )
-
-        return -r * np.trapz(integrand, thetas)
-    '''
-
-    """
-    def simulate(self, eeg_sfreq=5000):
-
-        from scipy.signal import resample
-
-        # 1. compute scaling factors once per axis
-        scaling_x = self._compute_scaling('x')
-        scaling_y = self._compute_scaling('y')
-        scaling_z = self._compute_scaling('z')
-
-        # 2. dG/dt for one slice
-        dt = 1 / self.sfreq
-        dGx_dt = np.diff(self.Gx, prepend=self.Gx[0]) / dt
-        dGy_dt = np.diff(self.Gy, prepend=self.Gy[0]) / dt
-        dGz_dt = np.diff(self.Gz, prepend=self.Gz[0]) / dt
-
-        # 3. V for one slice at full gradient resolution
-        V_one = (scaling_x[:, None] * dGx_dt[None, :] +
-            scaling_y[:, None] * dGy_dt[None, :] +
-            scaling_z[:, None] * dGz_dt[None, :])
-
-        # 4. tile for full scan
-        V_full = np.tile(V_one, self.n_slices * self.n_volumes)
-
-        # 5. downsample to EEG sfreq
-        n_eeg_samples = int(V_full.shape[1] * eeg_sfreq / self.sfreq)
-        self.V_t = resample(V_full, n_eeg_samples, axis=1)
-        self.eeg_sfreq = eeg_sfreq
-
-        return self
-    """
-
-
-### Simlate EEG
-"""
-    def simulate_eeg(self, alpha=True, blinks=True):
+    def create_src(self, pos=10.0):
         self.src = mne.setup_volume_source_space(
-            pos=15.0,
-            sphere=self.sphere,
+            pos=pos,
+            sphere=self.sphere.mne_sphere,
             sphere_units="m",
             verbose=False,
         )
+        return self.src
+
+    def create_forward_model(self):
+        if self.src is None:
+            raise RuntimeError("Call create_src() before create_forward_model().")
         self.fwd = mne.make_forward_solution(
             self.info,
             trans=None,
             src=self.src,
-            bem=self.sphere,
+            bem=self.sphere.mne_sphere,
             eeg=True,
             meg=False,
             verbose=False,
         )
+
+        self.info["dev_head_t"] = self.fwd["info"]["dev_head_t"]
+        return self.fwd
+
+    def plot(self, show_all_candidates=False):
+        if self.src is None:
+            raise RuntimeError("Call create_src() before plot().")
+
+        sphere = self.sphere  # local alias for readability
+        fig = plt.figure(figsize=(8, 8))
+        ax = fig.add_subplot(111, projection="3d")
+
+        u = np.linspace(0, 2 * np.pi, 50)
+        v = np.linspace(0, np.pi, 50)
+        cx, cy, cz = sphere.center
+        r = sphere.radius
+        x = cx + r * np.outer(np.cos(u), np.sin(v))
+        y = cy + r * np.outer(np.sin(u), np.sin(v))
+        z = cz + r * np.outer(np.ones_like(u), np.cos(v))
+        ax.plot_surface(x, y, z, alpha=0.08, color="lightblue")
+
+        ep = sphere.eeg_coords_proj
+        ax.scatter(ep[:, 0], ep[:, 1], ep[:, 2], s=25, color="red", label="electrodes")
+        for wire in sphere.wires:
+            ax.plot(
+                wire[:, 0],
+                wire[:, 1],
+                wire[:, 2],
+                linewidth=0.8,
+                alpha=0.6,
+                color="steelblue",
+            )
+
+        if show_all_candidates:
+            pts = self.src[0]["rr"]
+            label = "all candidate grid points"
+        else:
+            pts = self.src[0]["rr"][self.src[0]["vertno"]]
+            label = "used source points"
+        ax.scatter(
+            pts[:, 0], pts[:, 1], pts[:, 2], s=8, color="green", alpha=0.5, label=label
+        )
+
+        ax.scatter(*sphere.top, s=60, color="black", label="vertex")
+        ax.set_box_aspect([1, 1, 1])
+        ax.legend()
+        ax.set_title("Sphere model + source space + electrodes + wires")
+        plt.show()  ###TODO function works, probably move into higher level class?
+
+
+### Simlate EEG
+"""
+
+    def simulate_eeg(self, alpha=True, blinks=True):
 
         n_dipoles = 1
         rng = np.random.RandomState(0)
