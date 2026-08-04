@@ -93,17 +93,13 @@ def remove_gradients_array(
     baseline_correction=False,
     baseline=None,
 ):
-    sliding_window = True
     if window_length is None:
         print(
             "No window length selected. Using all volumes to create template artifact."
         )
-        sliding_window = False
     elif window_length % 2 == 0:
         window_length += 1
         print(f"Window length must be odd. Window length is now {window_length}")
-
-    return
 
 
 def r_peak_detection(raw):
