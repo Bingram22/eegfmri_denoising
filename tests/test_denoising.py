@@ -1,5 +1,6 @@
-import numpy as np
 import mne
+import numpy as np
+
 from src.eegfmri_denoising.denoising import remove_gradients
 
 

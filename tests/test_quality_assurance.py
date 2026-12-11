@@ -1,5 +1,6 @@
-import numpy as np
 import mne
+import numpy as np
+
 from src.eegfmri_denoising.quality_assurance import get_rms  # adjust module name
 
 

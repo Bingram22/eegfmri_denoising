@@ -1,8 +1,11 @@
 """
 Module eegfmri_denoising/datasets.py
 """
+
 from importlib import resources
+
 import pooch
+
 from . import __version__
 
 DATASET = pooch.create(
@@ -31,8 +34,6 @@ def fetch_example_data():
 
 
 if __name__ == "__main__":
-    import mne
-
     # TODO DELETE ME
     print("Downloading example data...")
     bids_root = fetch_example_data()
